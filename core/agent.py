@@ -1,140 +1,186 @@
 import ollama
 import json
+import re
+from core.tools import execute_tool
 
-from utils.get_files_info import get_files_info
-from utils.get_file_content import get_file_content
-from utils.write_file import write_file
-from utils.run_python_file import run_python_file
+MODEL = "llama3.2:1b"  # Faster, lighter model (1.3GB vs 776MB but more efficient)
+MAX_ITERATIONS = 2  # Minimal iterations for speed
 
 
-# ------------------ PLANNER ------------------
-
-def create_plan(user_prompt):
-    planning_prompt = f"""
-Break this task into clear steps:
-
-Task: {user_prompt}
-
-Return steps as a numbered list.
-"""
-
+def call_llm(messages):
+    """Call the LLM and return the response."""
     response = ollama.chat(
-        model="llama3.2",
-        messages=[{"role": "user", "content": planning_prompt}]
+        model=MODEL,
+        messages=messages,
+        options={
+            "num_predict": 512,  # Reduced from 1024 for faster generation
+            "temperature": 0.2,  # Lower for more deterministic/faster output
+        }
     )
-
     return response["message"]["content"]
 
 
-# ------------------ TOOL EXECUTION ------------------
+def extract_tool_calls(text):
+    """Extract tool call from LLM response.
+    Expected format: TOOL: tool_name\nINPUT: {json_input}
+    """
+    tool_match = re.search(r'TOOL:\s*(\w+)', text)
+    input_match = re.search(r'INPUT:\s*({.+?})', text, re.DOTALL)
 
-def execute_tool(tool, tool_input):
-    try:
-        if tool == "get_files_info":
-            return get_files_info(tool_input or ".")
+    if tool_match:
+        tool_name = tool_match.group(1)
+        tool_input = {}
+        if input_match:
+            try:
+                tool_input = json.loads(input_match.group(1).strip())
+            except json.JSONDecodeError:
+                input_text = input_match.group(1).strip()
+                if input_text:
+                    tool_input = {"input": input_text}
+        return tool_name, tool_input
 
-        elif tool == "get_file_content":
-            return get_file_content(tool_input)
-
-        elif tool == "write_file":
-            filename, content = tool_input.split("::", 1)
-            return write_file(filename, content)
-
-        elif tool == "run_python_file":
-            output = run_python_file(tool_input)
-
-            # Self-healing detection
-            if "Traceback" in output or "Error" in output:
-                return f"ERROR:\n{output}"
-
-            return f"SUCCESS:\n{output}"
-
-        return "Invalid tool"
-
-    except Exception as e:
-        return f"Tool execution error: {str(e)}"
+    return None, None
 
 
-# ------------------ JSON PARSER ------------------
+def extract_code(text):
+    """Extract Python code from LLM response."""
+    code_blocks = re.findall(r'```python\n(.*?)\n```', text, re.DOTALL)
+    if code_blocks:
+        return code_blocks[0].strip()
 
-def try_parse_json(text):
-    try:
-        return json.loads(text)
-    except:
-        return None
+    code_blocks = re.findall(r'```\n(.*?)\n```', text, re.DOTALL)
+    if code_blocks:
+        return code_blocks[0].strip()
+
+    return None
 
 
-# ------------------ MAIN AGENT ------------------
+def run_agent(user_input, verbose=True, status_callback=None):
+    """Run the agent loop with tool-use capability.
 
-def run_agent(user_prompt):
+    Args:
+        user_input: The task to execute
+        verbose: If True, print to console (CLI mode)
+        status_callback: Optional callback for status updates (UI mode)
 
-    # Step 1: Planning
-    plan = create_plan(user_prompt)
-    print("\n🧠 Plan:\n", plan, "\n")
+    Returns:
+        tuple: (formatted_response, code_generated, execution_output)
+    """
 
-    system_prompt = """
-You are an autonomous AI coding agent.
+    system_prompt = """CODE-ONLY assistant. Generate ONLY Python code, no explanations.
 
-Rules:
-- Think step by step
-- Use tools when necessary
-- ALWAYS return valid JSON when calling tools
-- If tool fails, fix the issue and retry
-- When task is complete, return final answer
+For ANY task, write Python code that accomplishes it.
 
-Available tools:
-1. get_files_info(directory)
-2. get_file_content(filename)
-3. write_file(filename::content)
-4. run_python_file(filename)
+Examples:
+- "print hello" -> print("hello")
+- "calculate 5+5" -> print(5+5)
+- "list files" -> import os; print(os.listdir("."))
 
-Tool format:
-{
-  "tool": "tool_name",
-  "input": "input_here"
-}
+Output format: Just the code, nothing else.
 """
 
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"Task: {user_prompt}\n\nPlan:\n{plan}"}
+        {"role": "user", "content": user_input}
     ]
 
-    # Step loop
-    for step in range(10):
+    if verbose:
+        print("\n" + "=" * 60)
+        print("AGENT RUNNING")
+        print("=" * 60)
 
-        response = ollama.chat(
-            model="llama3.2",
-            messages=messages
-        )
+    iteration = 0
+    tool_outputs = []
+    generated_code = None
+    execution_output = None
 
-        output = response["message"]["content"]
-        print(f"\n[Step {step+1}] {output}\n")
+    while iteration < MAX_ITERATIONS:
+        iteration += 1
 
-        messages.append({"role": "assistant", "content": output})
+        if verbose:
+            print(f"\n[Iteration {iteration}]")
+        if status_callback:
+            status_callback(f"Thinking (iteration {iteration})...")
 
-        data = try_parse_json(output)
+        # Get LLM response
+        response = call_llm(messages)
 
-        if data:
-            tool = data.get("tool")
-            tool_input = data.get("input")
+        if verbose:
+            print(f"\nLLM: {response[:200]}..." if len(response) > 200 else f"\nLLM: {response}")
 
-            result = execute_tool(tool, tool_input)
+        # Check for final answer
+        if "ANSWER:" in response:
+            answer = response.split("ANSWER:")[1].strip()
+            if verbose:
+                print("\n" + "=" * 60)
+                print("FINAL ANSWER")
+                print("=" * 60)
+                print(answer)
+            if tool_outputs and verbose:
+                print("\n[Tool outputs:]")
+                for out in tool_outputs:
+                    print(f"  - {out['tool']}: {out['result'][:100]}...")
+            return answer, generated_code, execution_output
 
-            # Self-healing logic
-            if "ERROR:" in result:
-                messages.append({
-                    "role": "user",
-                    "content": f"The code failed with this error:\n{result}\nFix it."
-                })
-            else:
-                messages.append({
-                    "role": "user",
-                    "content": f"Tool result: {result}"
-                })
+        # Check for tool call
+        tool_name, tool_input = extract_tool_calls(response)
+        if tool_name:
+            if verbose:
+                print(f"\n[Calling tool: {tool_name}]")
+            if status_callback:
+                status_callback(f"Using tool: {tool_name}...")
 
-        else:
-            # Final answer
-            return output
+            result = execute_tool(tool_name, tool_input)
 
-    return "Stopped after max steps"
+            if verbose:
+                print(f"[Result]: {result[:200]}..." if len(result) > 200 else f"[Result]: {result}")
+
+            messages.append({"role": "assistant", "content": response})
+            messages.append({"role": "user", "content": f"Tool result: {result}"})
+            tool_outputs.append({"tool": tool_name, "result": result})
+            continue
+
+        # Check for code to run directly
+        code = extract_code(response)
+        if code:
+            generated_code = code
+            if verbose:
+                print(f"\n[Found code, executing...]")
+                print(f"Code:\n{code}")
+            if status_callback:
+                status_callback("Executing code...")
+
+            # Write the code
+            write_result = execute_tool("write_file", {"filename": "generated.py", "content": code})
+            if verbose:
+                print(f"[Write result]: {write_result}")
+
+            # Run the code
+            run_result = execute_tool("run_python", {"filename": "generated.py"})
+            execution_output = run_result
+            if verbose:
+                print(f"[Run result]: {run_result}")
+
+            messages.append({"role": "assistant", "content": response})
+            messages.append({"role": "user", "content": f"Code execution result: {run_result}"})
+            tool_outputs.append({"tool": "run_python", "result": run_result})
+
+            # Return the code and output
+            formatted = f"## Generated Code\n\n```python\n{code}\n```\n\n## Output\n\n```\n{run_result}\n```"
+
+            if verbose:
+                print("\n" + "=" * 60)
+                print("GENERATED CODE & OUTPUT")
+                print("=" * 60)
+                print(f"\n[Code]:\n{code}\n")
+                print(f"[Output]:\n{run_result}")
+
+            return formatted, generated_code, execution_output
+
+        # No tool call or code found
+        messages.append({"role": "assistant", "content": response})
+        messages.append({"role": "user", "content": "Please use a tool call (TOOL: name\\nINPUT: {...}) or provide code."})
+
+    if verbose:
+        print("\n[Max iterations reached]")
+    return "ERROR: Max iterations reached without completing the task", None, None

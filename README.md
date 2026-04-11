@@ -1,148 +1,69 @@
-# 🧠 AI Coding Agent (Python + Local LLM)
+# AI Coding Agent (Local LLM)
 
-An autonomous AI coding agent built in Python that can **read, write, and execute code**, fix errors automatically, and complete multi-step programming tasks using a local LLM.
+A CLI-based autonomous AI agent built using Python and Ollama.
 
----
+## Features
 
-## 🚀 Features
+- Local LLM (DeepSeek Coder via Ollama)
+- Tool-based reasoning with iterative execution
+- File system interaction (sandboxed to project directory)
+- Python code generation and execution
+- Autonomous decision making
 
-- 🔧 Tool-based architecture (modular design)
-- 🧠 Multi-step reasoning (agent loop)
-- 📋 Task planning before execution
-- 🔁 Self-healing (auto-debug & retry)
-- 💻 CLI interface for real-world usage
-- ⚡ Runs locally using Ollama (no API limits)
+## Available Tools
 
----
+| Tool | Description | Input |
+|------|-------------|-------|
+| `list_files` | List files in a directory | `{"path": "directory"}` |
+| `read_file` | Read file contents | `{"path": "file.py"}` |
+| `write_file` | Create or overwrite a file | `{"filename": "path", "content": "..."}` |
+| `edit_file` | Edit file by replacing text | `{"filename": "path", "old_string": "...", "new_string": "..."}` |
+| `run_python` | Run Python code or file | `{"code": "print(1)"}` or `{"filename": "script.py"}` |
 
-## 🏗️ Architecture
+## Setup
 
-
-User Input
-↓
-Planner (breaks task into steps)
-↓
-Agent Loop (LLM reasoning)
-↓
-Tool Execution Layer
-↓
-File System / Python Runtime
-
-
----
-
-## 🛠️ Tools Implemented
-
-- `get_files_info()` → List project files  
-- `get_file_content()` → Read file content  
-- `write_file()` → Modify/create files  
-- `run_python_file()` → Execute Python code  
-
----
-
-## ⚙️ Tech Stack
-
-- Python  
-- Ollama (Local LLM runtime)  
-- LLaMA 3.2 model  
-
----
-
-## 📦 Installation
-
-### 1. Clone repository
-
-
-git clone https://github.com/Animey13/ai-agent.git
-
-cd ai-agent
-
-
----
-
-### 2. Setup environment
-
-
+```bash
+# Create virtual environment
 python3 -m venv venv
 source venv/bin/activate
+
+# Install dependencies
 pip install -r requirements.txt
 
+# Pull the model
+ollama pull deepseek-coder:1.3b
+```
 
----
+## Usage
 
-### 3. Install Ollama
+### CLI Mode
 
+```bash
+source venv/bin/activate
+python cli.py
+```
 
-curl -fsSL https://ollama.com/install.sh
- | sh
-ollama pull llama3.2
+### Web UI Mode (Streamlit)
 
+```bash
+source venv/bin/activate
+streamlit run app.py
+```
 
----
+The web UI will open in your browser at `http://localhost:8501`
 
-## ▶️ Usage
+### Example Commands
 
-### Interactive mode:
+```
+You: Create a file called hello.py that prints "Hello World"
+You: List all files in the current directory
+You: Read the contents of core/agent.py
+You: Write a Python program that calculates fibonacci of 10
+```
 
+## How It Works
 
-python main.py
-
-
----
-
-### CLI mode:
-
-
-python main.py "fix error in hello.py"
-
-
----
-
-## 🧪 Example Tasks
-
-- Fix bugs in Python files  
-- Create new scripts and run them  
-- Debug runtime errors automatically  
-- Inspect and modify project code  
-
----
-
-## 🧠 Example Workflow
-
-
-User: fix bug in hello.py
-
-Agent:
-
-Reads file
-
-Detects syntax error
-
-Fixes code
-
-Runs file
-
-Verifies output
-
-
----
-
-## 📌 Future Improvements
-
-- Web interface (Streamlit / React)
-- Better planning agent
-- Memory system
-- Multi-file reasoning
-- Support for other languages
-
----
-
-## 🤝 Contribution
-
-Feel free to fork and improve this project!
-
----
-
-## ⭐ Acknowledgment
-
-Inspired by modern AI agent architectures like LangChain, AutoGPT, and Cursor.
+1. User provides a task
+2. Agent analyzes the task and decides which tool to use
+3. Agent calls tools iteratively to complete the task
+4. Results are displayed showing both code and output
